@@ -89,10 +89,21 @@ class GAT(nn.Module):
         return h
 
     def inference(self, x, edge_index, batch_size, device, emb=False):
-        # Only used by the large-scale minibatch finetune path (not cora full-batch).
-        raise NotImplementedError(
-            "GAT.inference (blocked neighbor sampling) is part of the minibatch "
-            "path and is not ported in the cora full-batch migration phase.")
+        """Full-neighbor inference over the whole graph, layer by layer.
+
+        DGL's version batches over output nodes only to bound memory; the result
+        is the exact full-neighbor forward. For graphs that fit in memory
+        (e.g. ogbn-arxiv: 169K nodes / 2.3M edges) we run the whole graph at
+        once, which is numerically that same full-neighbor result. `batch_size`
+        is kept for signature compatibility. (For products/papers100M scale,
+        swap this for a PyG NeighborLoader layerwise loop.)"""
+        edge_index = edge_index.to(device)
+        h = x.to(device)
+        for l, layer in enumerate(self.gat_layers):
+            h = layer(h, edge_index)
+            if l == len(self.gat_layers) - 1 and not emb:
+                h = self.head(h)
+        return h.cpu()
 
     def reset_classifier(self, num_classes):
         self.num_classes = num_classes

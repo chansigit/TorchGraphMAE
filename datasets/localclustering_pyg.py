@@ -23,7 +23,7 @@ from torch_geometric.utils import to_undirected
 from ogb.nodeproppred import PygNodePropPredDataset
 
 
-OGB_DATA_ROOT = os.environ.get("OGB_DATA_ROOT", "/scratch/users/chensj16/.ogb")
+OGB_DATA_ROOT = os.environ.get("OGB_DATA_ROOT", "dataset")
 
 
 def my_sweep_cut(g, node):

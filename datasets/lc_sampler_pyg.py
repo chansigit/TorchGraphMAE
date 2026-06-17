@@ -31,7 +31,7 @@ from datasets.data_proc_pyg import scale_feats
 
 torch.multiprocessing.set_sharing_strategy('file_system')
 
-OGB_DATA_ROOT = os.environ.get("OGB_DATA_ROOT", "/scratch/users/chensj16/.ogb")
+OGB_DATA_ROOT = os.environ.get("OGB_DATA_ROOT", "dataset")
 
 
 def load_dataset(data_dir, dataset_name):

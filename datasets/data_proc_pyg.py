@@ -17,7 +17,7 @@ from torch_geometric.utils import remove_self_loops, add_self_loops
 from sklearn.preprocessing import StandardScaler
 
 
-PYG_DATA_ROOT = os.environ.get("PYG_DATA_ROOT", "/scratch/users/chensj16/.pyg")
+PYG_DATA_ROOT = os.environ.get("PYG_DATA_ROOT", "dataset/planetoid")
 
 _NAME = {"cora": "Cora", "citeseer": "CiteSeer", "pubmed": "PubMed"}
 

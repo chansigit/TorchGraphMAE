@@ -5,7 +5,7 @@ device=$2
 [ -z "${device}" ] && device=0
 
 CUDA_VISIBLE_DEVICES=$device \
-	python main_large.py \
+	python main_large_pyg.py \
 	--device 0 \
 	--dataset $dataset \
 	--mask_type "mask" \

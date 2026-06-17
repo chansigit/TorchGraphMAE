@@ -19,7 +19,7 @@ from scipy.sparse import csr_matrix
 import torch
 
 from localgraphclustering import GraphLocal, approximate_PageRank
-from torch_geometric.utils import to_undirected
+from torch_geometric.utils import to_undirected, add_self_loops, remove_self_loops
 from ogb.nodeproppred import PygNodePropPredDataset
 
 
@@ -106,8 +106,13 @@ def load_dataset_pyg(dataset_name):
     ds = PygNodePropPredDataset(name=dataset_name, root=OGB_DATA_ROOT)
     data = ds[0]
     num_nodes = data.num_nodes
-    # match DGL localclustering.preprocess: to_bidirected (no self-loop for ego-graph gen)
+    # match DGL localclustering.preprocess: to_bidirected().remove_self_loop().add_self_loop().
+    # The ACL PPR diffusion runs on the graph WITH exactly one self-loop per node — self-loops
+    # change every node's degree (+1) and thus the degree-normalization and sweep ordering, so
+    # they must be present for the generated ego-graphs to match the DGL reference.
     edge_index = to_undirected(data.edge_index, num_nodes=num_nodes)
+    edge_index, _ = remove_self_loops(edge_index)
+    edge_index, _ = add_self_loops(edge_index, num_nodes=num_nodes)
     split_idx = ds.get_idx_split()
     return edge_index, num_nodes, split_idx
 

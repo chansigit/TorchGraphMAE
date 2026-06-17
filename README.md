@@ -1,84 +1,108 @@
-# TorchGraphMAE — a PyG (PyTorch Geometric) port of GraphMAE2
+# TorchGraphMAE
 
-This repository ports **[GraphMAE2](https://arxiv.org/abs/2304.04779)** (WWW'23) from
-**DGL** to **PyTorch Geometric**. It is a **DGL-free** implementation: all graph computation
-runs on `torch_geometric` (`edge_index` + `MessagePassing`/`scatter`/`softmax`), and
-**DGL is not a dependency** anywhere in the codebase.
+**GraphMAE2, rebuilt on PyTorch Geometric — so it actually installs and runs.**
 
-> The PyG entrypoints (`main_full_batch_pyg.py`, `main_large_pyg.py`) are semantically
-> equivalent to the original GraphMAE2 entrypoints — verified against the DGL reference
-> (Cora bit-identical, ogbn-arxiv end-to-end) before the DGL code was removed.
+[GraphMAE2](https://arxiv.org/abs/2304.04779) (WWW'23) is a strong masked autoencoder for
+graphs. The catch: the official code is built on **DGL**, which hasn't shipped a release in
+over two years. If you've tried to stand it up on a recent PyTorch + CUDA stack, you've
+probably already lost an afternoon to wheels that don't exist for your setup.
 
-Motivation: DGL has had no release in over two years; PyG is actively maintained.
+TorchGraphMAE is the same model, the same method, the same configs — re-implemented on
+**PyTorch Geometric**. There's **no DGL anywhere**: every graph op runs on `edge_index` with
+PyG's `MessagePassing` / `scatter` / `softmax`. If you live in PyG, this should feel like home.
 
-> The original GraphMAE2 README (DGL) is preserved as [`README_original.md`](README_original.md).
+> Coming from the original repo? The DGL README is kept as
+> [`README_original.md`](README_original.md), and every file here maps 1:1 to the DGL file it
+> replaced — see [What's inside](#whats-inside).
 
 ---
 
-## Results
+## Quickstart
 
-### Original GraphMAE2 (reference)
+The smallest thing that works — pretrain and linear-probe on Cora. It auto-downloads the
+data and finishes in a couple of minutes on CPU or any GPU:
 
-Accuracy reported by the original GraphMAE2 (THUDM, DGL) for the datasets this port targets:
+```bash
+python main_full_batch_pyg.py --dataset cora --seeds 0 --use_cfg
+```
 
-| Dataset | Setting | GraphMAE2 (reported) |
+That's the whole loop: mask the node features, train the autoencoder, then score the learned
+embeddings with a linear classifier. If this runs cleanly, your install is good and you can
+move on to [the arxiv (minibatch) path](#usage).
+
+---
+
+## Can I trust it?
+
+Here's the honest version.
+
+**The model is a faithful, line-by-line port** of the original — but I'm in the middle of
+re-running the large-scale benchmark, so I'd rather show you a blank than a number I can't
+stand behind yet.
+
+For reference, here's what the **original** GraphMAE2 reports on the two datasets this port
+targets:
+
+| Dataset | Setting | GraphMAE2 (original, reported) |
 |---|---|---|
-| Cora | full-batch, transductive node clf, linear probing | ≈0.845 (paper) |
-| ogbn-arxiv | minibatch (LC ego-graph), linear probing | **0.7189 ± 0.0003** |
+| Cora | full-batch, linear probing | ≈0.845 |
+| ogbn-arxiv | minibatch (LC ego-graphs), linear probing | **0.7189 ± 0.0003** |
 
-The original also reports ogbn-products / mag-scholar-f / ogbn-papers100M — see
-[`README_original.md`](README_original.md).
+And here's where **this port** stands:
 
-### TorchGraphMAE (this PyG port)
+| Dataset | TorchGraphMAE |
+|---|---|
+| Cora | _re-benchmarking_ |
+| ogbn-arxiv | _re-benchmarking_ |
 
-The port runs end-to-end on the same configs (`configs/<dataset>.yaml`) and protocol:
-Cora full-batch and ogbn-arxiv minibatch both pretrain and evaluate without error, and
-the core GAT/PreModel computation was verified against the DGL reference before the DGL
-code was removed (Cora features bit-identical; see notes).
+Why blank? I recently fixed a fidelity bug in ego-graph generation — the PPR diffusion wasn't
+adding self-loops the way the original does ([details below](#how-the-port-works)). Any number
+I measured before that fix isn't an apples-to-apples comparison, so I pulled it instead of
+quietly leaving a stale one up. Fresh numbers land here once the clean run is done.
 
-| Dataset | Setting | TorchGraphMAE (PyG) |
-|---|---|---|
-| Cora | full-batch, transductive node clf, linear probing | _TBD_ |
-| ogbn-arxiv | minibatch (LC ego-graph), linear probing | _TBD_ |
+What I *can* point to today is that the compute is **verified, not hoped-for**:
 
-> **Benchmark pending.** Numbers are intentionally left blank until a clean run is done
-> with the **DGL-aligned ego-graph generation** — the PPR diffusion now runs on the graph
-> *with* one self-loop per node, matching the original `preprocess`
-> (`to_bidirected().remove_self_loop().add_self_loop()`; see implementation notes). Earlier
-> ego-graphs were generated *without* self-loops, so any pre-fix numbers are not directly
-> comparable and are not reported here.
+- **Cora inputs are bit-identical to DGL** — same edges, labels, and splits, and after matching
+  DGL's feature normalization, `max|Δ| = 0` on the feature matrix itself.
+- **The GAT layer is a numerical equivalence, not an approximation** (the exact DGL↔PyG mapping
+  is [spelled out below](#how-the-port-works)).
+- **Minibatch ego-graphs match `dgl.batch` exactly** — edge-set difference of zero.
+- Both entrypoints train *and* evaluate end-to-end without error.
+
+So the foundation is solid; the headline accuracy number is just a re-run away.
 
 ---
 
 ## Installation
 
-Python 3.10, CUDA 12.4 wheels (adjust to your CUDA):
+Python 3.10, CUDA 12.4 wheels below (swap in your own CUDA build if different):
 
 ```bash
 # PyTorch
 pip install torch==2.4.0 --index-url https://download.pytorch.org/whl/cu124
 
-# PyG core (pure Python) + optional accelerators (native-torch fallback if absent)
+# PyG core (pure Python) + optional accelerators (PyG falls back to native ops without them)
 pip install torch-geometric
 pip install pyg-lib torch-scatter torch-sparse torch-cluster \
     -f https://data.pyg.org/whl/torch-2.4.0+cu124.html
 
-# misc
+# the rest
 pip install ogb scikit-learn pyyaml tqdm tensorboardX scipy
 
-# ONLY for ogbn-arxiv ego-graph generation (minibatch path):
+# ONLY needed for the ogbn-arxiv ego-graph step (skip if you're just running Cora):
 SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True pip install localgraphclustering
 ```
 
-DGL is **not** required or imported anywhere in this repository.
+No DGL. You will never be asked to install it.
 
 <details>
-<summary>Troubleshooting on old Linux (e.g. RHEL7 / glibc &lt; 2.27)</summary>
+<summary>Hit a wall on an older Linux (RHEL7 / glibc &lt; 2.27)? Open this.</summary>
 
-- `pyg-lib`/`torch-sparse` wheels may need `GLIBC_2.27+`. They are optional (PyG falls
-  back to native ops); either skip them or patch the `.so` with
+- `pyg-lib` / `torch-sparse` wheels may demand `GLIBC_2.27+`. They're optional — PyG works
+  without them — so either skip those two packages, or patch the `.so` files with
   [`polyfill-glibc`](https://github.com/corsix/polyfill-glibc) (`--target-glibc=2.17`).
-- `localgraphclustering` ships a stale `libgraph.so` (missing `MQI_weighted64`); rebuild it:
+- `localgraphclustering` ships a stale `libgraph.so` (missing the `MQI_weighted64` symbol).
+  Rebuild it once:
   `cd <site-packages>/localgraphclustering/src/lib/graph_lib_test && make clean && make libgraph.so CXX=g++`
 </details>
 
@@ -86,25 +110,30 @@ DGL is **not** required or imported anywhere in this repository.
 
 ## Usage
 
-### Full-batch (Cora / CiteSeer / PubMed)
+There are two paths, depending on dataset size. Cora is the warm-up; arxiv is the real thing.
+
+### Full-batch — Cora / CiteSeer / PubMed
 
 ```bash
 python main_full_batch_pyg.py --dataset cora --seeds 0 --use_cfg
 ```
 
-Pretrains the masked graph autoencoder, then runs linear probing. Data auto-downloads via
-PyG `Planetoid` to `$PYG_DATA_ROOT` (default `dataset/planetoid`).
+Pretrains the masked autoencoder, then linear-probes. Data downloads itself via PyG
+`Planetoid` into `$PYG_DATA_ROOT` (default `dataset/planetoid`). Swap `cora` for `citeseer`
+or `pubmed`.
 
-### Minibatch (ogbn-arxiv)
+### Minibatch — ogbn-arxiv
 
-**Step 1 — generate LC ego-graphs** (one-time preprocessing, ~8 min for arxiv):
+Bigger graph, so there's a one-time preprocessing step first.
+
+**Step 1 — build the LC ego-graphs** (do this once; ~8 min for arxiv, CPU-only):
 
 ```bash
 python -m datasets.localclustering_pyg --dataset ogbn-arxiv \
     --ego_size 256 --num_workers 4 --save_dir lc_ego_graphs
 ```
 
-**Step 2 — pretrain** (GPU; ~30GB peak → use a ≥32GB card):
+**Step 2 — pretrain** (needs a GPU; peaks around 30 GB, so reach for a ≥32 GB card):
 
 ```bash
 python main_large_pyg.py --dataset ogbn-arxiv --use_cfg \
@@ -113,35 +142,39 @@ python main_large_pyg.py --dataset ogbn-arxiv --use_cfg \
     --ego_graph_file_path lc_ego_graphs/ogbn-arxiv-lc-ego-graphs-256.pt --data_dir dataset
 ```
 
-Set `GM2_SKIP_EVAL=1` to stop after pretraining (checkpoint saved), then evaluate
-separately by adding `--load_model --checkpoint_path <ckpt>`.
-
-ogbn-arxiv data auto-downloads via OGB to `$OGB_DATA_ROOT` (default `dataset`).
+Running on a cluster and want to split pretraining from evaluation? Set `GM2_SKIP_EVAL=1` to
+stop right after pretraining (the checkpoint is saved), then evaluate later with
+`--load_model --checkpoint_path <ckpt>`. The arxiv data auto-downloads via OGB into
+`$OGB_DATA_ROOT` (default `dataset`).
 
 ---
 
-## Module map
+## What's inside
 
-These PyG modules are the implementation; they replaced the original DGL modules, which
-have been **removed** from this repository:
+Every PyG module is a drop-in replacement for one original DGL module (the DGL ones have been
+removed). If you know the original layout, this table is your map:
 
-| PyG module | Original DGL module (removed) | Notes |
+| This port (PyG) | Original (DGL, removed) | What it does |
 |---|---|---|
 | `models/gat_pyg.py` | `models/gat.py` | GAT as `edge_index` message passing |
-| `models/edcoder_pyg.py` | `models/edcoder.py` | `PreModel` masked autoencoder |
+| `models/edcoder_pyg.py` | `models/edcoder.py` | `PreModel` — the masked autoencoder |
 | `models/finetune_pyg.py` | `models/finetune.py` | linear probing + finetune eval |
-| `datasets/data_proc_pyg.py` | `datasets/data_proc.py` | `Planetoid` loader |
+| `datasets/data_proc_pyg.py` | `datasets/data_proc.py` | small-dataset (`Planetoid`) loader |
 | `datasets/lc_sampler_pyg.py` | `datasets/lc_sampler.py` | LC ego-graph minibatch loader |
 | `datasets/localclustering_pyg.py` | `datasets/localclustering.py` | ego-graph generation (PPR) |
-| `main_full_batch_pyg.py` | `main_full_batch.py` | full-batch entry |
-| `main_large_pyg.py` | `main_large.py` | minibatch entry |
+| `main_full_batch_pyg.py` | `main_full_batch.py` | full-batch entrypoint |
+| `main_large_pyg.py` | `main_large.py` | minibatch entrypoint |
 
 ---
 
-## Implementation notes
+## How the port works
 
-**GATConv (the only real graph computation).** DGL's attention decomposition
-`aᵀ[Wh_i‖Wh_j] = a_l·Wh_i + a_r·Wh_j` maps exactly onto PyG:
+If you're auditing the port (or just curious how DGL graph ops become PyG ops), here's the
+substance.
+
+**The GAT layer is the only real graph computation, and it maps exactly.** DGL splits the
+attention score as `aᵀ[Wh_i‖Wh_j] = a_l·Wh_i + a_r·Wh_j`, and each piece has a direct PyG
+counterpart:
 
 | DGL | PyG |
 |---|---|
@@ -149,43 +182,47 @@ have been **removed** from this repository:
 | `dgl.ops.edge_softmax(g, e)` | `torch_geometric.utils.softmax(e, index=dst)` |
 | `update_all(u_mul_e('ft','a'), sum)` | `scatter(ft[src]*a, dst, reduce='sum')` |
 
-This is a numerical equivalence, not an approximation. The original's residual quirk
-(residual skipped when `in == out*heads`) is faithfully preserved.
+This is a numerical equivalence, not an approximation — including the original's quirky
+residual rule (the residual is skipped when `in_dim == out_dim * heads`), which is preserved
+on purpose.
 
-**Data fidelity (Cora).** DGL `CoraGraphDataset` returns **row-normalized** features while
-PyG `Planetoid` returns **raw binary** features. GraphMAE2 does no feature scaling for small
-datasets, so the loader applies `NormalizeFeatures()` (L1) — making features bit-identical
-to DGL (verified `max-abs-diff = 0.0`; edges/labels/splits already identical).
+**Cora features needed one careful fix.** DGL's `CoraGraphDataset` hands back *row-normalized*
+features; PyG's `Planetoid` hands back *raw binary* ones, and GraphMAE2 doesn't rescale small
+datasets. So the loader applies `NormalizeFeatures()` (L1) — which makes the feature matrix
+bit-identical to DGL (`max|Δ| = 0`; edges/labels/splits already matched).
 
-**LC ego-graph minibatching.** `dgl.batch([graph.subgraph(nodes)...])` is replaced by
-scipy-CSR induced-subgraph slicing (`A[nodes][:, nodes]`, preserving the `nodes[i]→i`
-relabeling so the ego root stays at local index 0) plus node-offset `edge_index`
-concatenation — verified to produce graphs identical to `dgl.batch` (edge-set symdiff = 0).
+**Minibatching rebuilds `dgl.batch` from scratch.** `dgl.batch([graph.subgraph(nodes)…])`
+becomes scipy-CSR induced-subgraph slicing (`A[nodes][:, nodes]`, keeping the `nodes[i]→i`
+relabeling so each ego root stays at local index 0) plus node-offset `edge_index`
+concatenation. Verified to produce graphs identical to `dgl.batch` (edge-set difference = 0).
 
-**Ego-graph PPR self-loops.** The original `preprocess` runs the ACL approximate-PageRank
-diffusion on `to_bidirected().remove_self_loop().add_self_loop()` — i.e. on the graph *with*
-exactly one self-loop per node. Self-loops raise every node's degree by 1 (a lazy random
-walk) and feed the `ppr * (1/deg)` ranking that selects the top-`ego_size` neighbors, so they
-must be present for the generated ego-graphs to match DGL. `localclustering_pyg.load_dataset_pyg`
-reproduces this (`to_undirected` → `remove_self_loops` → `add_self_loops`).
+**Ego-graph PPR runs *with* self-loops** — and getting this wrong is exactly the fidelity bug
+mentioned [up top](#can-i-trust-it). The original `preprocess` diffuses on
+`to_bidirected().remove_self_loop().add_self_loop()`, i.e. one self-loop per node. Those
+self-loops bump every node's degree by 1 (a lazy random walk) and feed the `ppr × (1/deg)`
+ranking that picks the top-`ego_size` neighbors, so they have to be there for the ego-graphs to
+match. `localclustering_pyg.load_dataset_pyg` now reproduces it
+(`to_undirected` → `remove_self_loops` → `add_self_loops`).
 
-**Ego-graph generation speedup.** The original computes `conds` via `my_sweep_cut`
-(O(ego_size²) sparse accesses) but never saves or uses it; dropping it cuts generation from
-hours to ~8 min on ogbn-arxiv with no change to the output ego-graphs.
+**One free speedup.** The original computes conductances via `my_sweep_cut` (O(ego_size²)
+sparse lookups) and then... never uses the result. Dropping it takes ego-graph generation from
+hours down to ~8 min on arxiv, with byte-for-byte identical output.
 
 ---
 
-## Dropped from the original (not in this PyG version)
+## What's *not* included
 
-- `models/gcn.py` (GCN backbone) — not ported; no config uses it (GAT is the default everywhere).
-- `datasets/saint_sampler.py` — dead code in the original (nothing imported it; only `lc` sampling was wired up).
+Two pieces of the original were left out on purpose, because nothing actually used them:
+
+- `models/gcn.py` (the GCN backbone) — no config selects it; GAT is the default everywhere.
+- `datasets/saint_sampler.py` — dead code in the original too; only `lc` sampling was ever wired up.
 
 ---
 
 ## Credits
 
-Original method and code: **GraphMAE2** by Hou et al. (THUDM),
-<https://github.com/THUDM/GraphMAE2>.
+All credit for the method and the original implementation goes to **GraphMAE2** by Hou et al.
+(THUDM): <https://github.com/THUDM/GraphMAE2>. This repo is just a framework port.
 
 ```bibtex
 @inproceedings{hou2023graphmae2,

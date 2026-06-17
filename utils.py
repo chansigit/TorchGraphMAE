@@ -14,8 +14,6 @@ import torch.nn as nn
 from torch import optim as optim
 
 
-import dgl
-import dgl.function as fn
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 import matplotlib.pyplot as plt
@@ -185,35 +183,6 @@ def create_optimizer(opt, model, lr, weight_decay, get_num_layer=None, get_layer
 def show_occupied_memory():
     process = psutil.Process(os.getpid())
     return process.memory_info().rss / 1024**2
-
-
-# -------------------
-def mask_edge(graph, mask_prob):
-    E = graph.num_edges()
-
-    mask_rates = torch.ones(E) * mask_prob
-    masks = torch.bernoulli(1 - mask_rates)
-    mask_idx = masks.nonzero().squeeze(1)
-    return mask_idx
-
-
-def drop_edge(graph, drop_rate, return_edges=False):
-    if drop_rate <= 0:
-        return graph
-
-    graph = graph.remove_self_loop()
-
-    n_node = graph.num_nodes()
-    edge_mask = mask_edge(graph, drop_rate)
-    src, dst = graph.edges()
-
-    nsrc = src[edge_mask]
-    ndst = dst[edge_mask]
-
-    ng = dgl.graph((nsrc, ndst), num_nodes=n_node)
-    ng = ng.add_self_loop()
-
-    return ng
 
 
 def visualize(x, y, method="tsne"):

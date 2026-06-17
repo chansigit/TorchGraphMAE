@@ -121,9 +121,16 @@ def node_classification_linear_probing(embeddings, labels, lr, weight_decay, max
     encoder = LogisticRegression(train_emb.shape[1], int(train_label.max().item() + 1)).to(device)
     optimizer = torch.optim.Adam(encoder.parameters(), lr=lr, weight_decay=weight_decay)
 
-    train_loader = LinearProbingDataLoader(np.arange(len(train_emb)), train_emb, train_label, batch_size=batch_size, num_workers=0, shuffle=shuffle)
-    val_loader = LinearProbingDataLoader(np.arange(len(val_emb)), val_emb, val_label, batch_size=batch_size, num_workers=0, shuffle=False)
-    test_loader = LinearProbingDataLoader(np.arange(len(test_emb)), test_emb, test_label, batch_size=batch_size, num_workers=0, shuffle=False)
+    # batch_size <= 0 means full-batch (one batch covering all nodes). The DGL original's
+    # equivalent else-branch was itself broken (it tried to unpack a raw index array); this
+    # gives the same documented semantics correctly.
+    def _mk_loader(emb, label, shuffle_):
+        bs = batch_size if batch_size > 0 else len(emb)
+        return LinearProbingDataLoader(np.arange(len(emb)), emb, label, batch_size=bs, num_workers=0, shuffle=shuffle_)
+
+    train_loader = _mk_loader(train_emb, train_label, shuffle)
+    val_loader = _mk_loader(val_emb, val_label, False)
+    test_loader = _mk_loader(test_emb, test_label, False)
 
     def eval_forward(loader, _label):
         pred_all = []

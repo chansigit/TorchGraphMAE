@@ -36,7 +36,7 @@ def set_random_seed(seed):
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.determinstic = True
+    torch.backends.cudnn.deterministic = True
 
 
 def get_current_lr(optimizer):
@@ -106,7 +106,7 @@ def build_args():
 
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--batch_size_f", type=int, default=128)
-    parser.add_argument("--sampling_method", type=str, default="saint", help="sampling method, `lc` or `saint`")
+    parser.add_argument("--sampling_method", type=str, default="lc", help="minibatch sampling method; only `lc` (local-clustering ego-graphs) is supported")
 
     parser.add_argument("--label_rate", type=float, default=1.0)
     parser.add_argument("--ego_graph_file_path", type=str, default=None)

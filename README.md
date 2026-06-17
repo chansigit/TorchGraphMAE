@@ -15,21 +15,38 @@ Motivation: DGL has had no release in over two years; PyG is actively maintained
 
 ---
 
-## Reproduction results
+## Results
 
-Same configs (`configs/<dataset>.yaml`) and protocol as the original.
+### Original GraphMAE2 (reference)
 
-| Task | Dataset | Setting | TorchGraphMAE (PyG) | Reference |
-|---|---|---|---|---|
-| Full-batch | Cora | transductive node clf, linear probing | **0.843** (estp 0.847) | DGL 0.842 / paper ≈0.845 |
-| Minibatch (LC ego-graph) | ogbn-arxiv | linear probing, 10 seeds | **0.7042 ± 0.0041** | paper ≈0.7177 |
+Accuracy reported by the original GraphMAE2 (THUDM, DGL) for the datasets this port targets:
 
-- **Cora**: input features/edges/splits are bit-identical to the DGL `CoraGraphDataset`
-  (after applying L1 feature normalization, see notes), and the custom GAT layer maps 1:1
-  to DGL's, so this is a faithful framework swap.
-- **ogbn-arxiv**: full pipeline validated end-to-end. The ~1.3pp gap vs the paper is
-  attributable to a single pretraining seed and regenerated ego-graphs; the per-seed
-  linear-probe std is tight (0.004) and validation accuracy peaks at ≈0.717.
+| Dataset | Setting | GraphMAE2 (reported) |
+|---|---|---|
+| Cora | full-batch, transductive node clf, linear probing | ≈0.845 (paper) |
+| ogbn-arxiv | minibatch (LC ego-graph), linear probing | **0.7189 ± 0.0003** |
+
+The original also reports ogbn-products / mag-scholar-f / ogbn-papers100M — see
+[`README_original.md`](README_original.md).
+
+### TorchGraphMAE (this PyG port)
+
+The port runs end-to-end on the same configs (`configs/<dataset>.yaml`) and protocol:
+Cora full-batch and ogbn-arxiv minibatch both pretrain and evaluate without error, and
+the core GAT/PreModel computation was verified against the DGL reference before the DGL
+code was removed (Cora features bit-identical; see notes).
+
+| Dataset | Setting | TorchGraphMAE (PyG) |
+|---|---|---|
+| Cora | full-batch, transductive node clf, linear probing | _TBD_ |
+| ogbn-arxiv | minibatch (LC ego-graph), linear probing | _TBD_ |
+
+> **Benchmark pending.** Numbers are intentionally left blank until a clean run is done
+> with the **DGL-aligned ego-graph generation** — the PPR diffusion now runs on the graph
+> *with* one self-loop per node, matching the original `preprocess`
+> (`to_bidirected().remove_self_loop().add_self_loop()`; see implementation notes). Earlier
+> ego-graphs were generated *without* self-loops, so any pre-fix numbers are not directly
+> comparable and are not reported here.
 
 ---
 
@@ -144,6 +161,13 @@ to DGL (verified `max-abs-diff = 0.0`; edges/labels/splits already identical).
 scipy-CSR induced-subgraph slicing (`A[nodes][:, nodes]`, preserving the `nodes[i]→i`
 relabeling so the ego root stays at local index 0) plus node-offset `edge_index`
 concatenation — verified to produce graphs identical to `dgl.batch` (edge-set symdiff = 0).
+
+**Ego-graph PPR self-loops.** The original `preprocess` runs the ACL approximate-PageRank
+diffusion on `to_bidirected().remove_self_loop().add_self_loop()` — i.e. on the graph *with*
+exactly one self-loop per node. Self-loops raise every node's degree by 1 (a lazy random
+walk) and feed the `ppr * (1/deg)` ranking that selects the top-`ego_size` neighbors, so they
+must be present for the generated ego-graphs to match DGL. `localclustering_pyg.load_dataset_pyg`
+reproduces this (`to_undirected` → `remove_self_loops` → `add_self_loops`).
 
 **Ego-graph generation speedup.** The original computes `conds` via `my_sweep_cut`
 (O(ego_size²) sparse accesses) but never saves or uses it; dropping it cuts generation from

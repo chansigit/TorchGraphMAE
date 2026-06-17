@@ -127,3 +127,6 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# graphify knowledge-graph build artifacts
+graphify-out/

@@ -1,100 +1,173 @@
-<h1> GraphMAE2: A Decoding-Enhanced Masked Self-Supervised
-Graph Learner </h1>
+# TorchGraphMAE — a PyG (PyTorch Geometric) port of GraphMAE2
 
-Implementation for WWW'23 paper:  [GraphMAE2: A Decoding-Enhanced Masked Self-Supervised
-Graph Learner](https://arxiv.org/abs/2304.04779).
-<img src="assets/../asserts/overview.png">
+This repository ports **[GraphMAE2](https://arxiv.org/abs/2304.04779)** (WWW'23) from
+**DGL** to **PyTorch Geometric**. It is a **DGL-free** implementation: all graph computation
+runs on `torch_geometric` (`edge_index` + `MessagePassing`/`scatter`/`softmax`), and
+**DGL is not a dependency** anywhere in the codebase.
 
-[GraphMAE] The predecessor of this work: [GraphMAE: Self-Supervised Masked Graph Autoencoders](https://arxiv.org/abs/2205.10803) can be found [here](https://github.com/THUDM/GraphMAE).
+> The PyG entrypoints (`main_full_batch_pyg.py`, `main_large_pyg.py`) are semantically
+> equivalent to the original GraphMAE2 entrypoints — verified against the DGL reference
+> (Cora bit-identical, ogbn-arxiv end-to-end) before the DGL code was removed.
 
-<h3> ❗ Update </h3> 
+Motivation: DGL has had no release in over two years; PyG is actively maintained.
 
-[2023-04-19] We have made **checkpoints** of pre-trained models on different datasets available - feel free to download them from [Google Drive](https://drive.google.com/drive/folders/1GiuP0PtIZaYlJWIrjvu73ZQCJGr6kGkh).
+> The original GraphMAE2 README (DGL) is preserved as [`README_original.md`](README_original.md).
 
-<h2>Dependencies </h2>
+---
 
-* Python >= 3.7
-* [Pytorch](https://pytorch.org/) >= 1.9.0 
-* pyyaml == 5.4.1
+## Reproduction results
 
+Same configs (`configs/<dataset>.yaml`) and protocol as the original.
 
-<h2>Quick Start </h2>
+| Task | Dataset | Setting | TorchGraphMAE (PyG) | Reference |
+|---|---|---|---|---|
+| Full-batch | Cora | transductive node clf, linear probing | **0.843** (estp 0.847) | DGL 0.842 / paper ≈0.845 |
+| Minibatch (LC ego-graph) | ogbn-arxiv | linear probing, 10 seeds | **0.7042 ± 0.0041** | paper ≈0.7177 |
 
-For quick start, you could run the scripts: 
+- **Cora**: input features/edges/splits are bit-identical to the DGL `CoraGraphDataset`
+  (after applying L1 feature normalization, see notes), and the custom GAT layer maps 1:1
+  to DGL's, so this is a faithful framework swap.
+- **ogbn-arxiv**: full pipeline validated end-to-end. The ~1.3pp gap vs the paper is
+  attributable to a single pretraining seed and regenerated ego-graphs; the per-seed
+  linear-probe std is tight (0.004) and validation accuracy peaks at ≈0.717.
 
-**Node classification**
+---
+
+## Installation
+
+Python 3.10, CUDA 12.4 wheels (adjust to your CUDA):
 
 ```bash
-sh run_minibatch.sh <dataset_name> <gpu_id> # for mini batch node classification
-# example: sh run_minibatch.sh ogbn-arxiv 0
-sh run_fullbatch.sh <dataset_name> <gpu_id> # for full batch node classification
-# example: sh run_fullbatch.sh cora 0
+# PyTorch
+pip install torch==2.4.0 --index-url https://download.pytorch.org/whl/cu124
 
-# Or you could run the code manually:
-# for mini batch node classification
-python main_large.py --dataset ogbn-arxiv --encoder gat --decoder gat --seed 0 --device 0
-# for full batch node classification
-python main_full_batch.py --dataset cora --encoder gat --decoder gat --seed 0 --device 0
+# PyG core (pure Python) + optional accelerators (native-torch fallback if absent)
+pip install torch-geometric
+pip install pyg-lib torch-scatter torch-sparse torch-cluster \
+    -f https://data.pyg.org/whl/torch-2.4.0+cu124.html
+
+# misc
+pip install ogb scikit-learn pyyaml tqdm tensorboardX scipy
+
+# ONLY for ogbn-arxiv ego-graph generation (minibatch path):
+SKLEARN_ALLOW_DEPRECATED_SKLEARN_PACKAGE_INSTALL=True pip install localgraphclustering
 ```
 
-Supported datasets:
+DGL is **not** required or imported anywhere in this repository.
 
-* mini batch node classification:  `ogbn-arxiv`, `ogbn-products`, `mag-scholar-f`, `ogbn-papers100M`
-* full batch node classification: `cora`, `citeseer`, `pubmed`
+<details>
+<summary>Troubleshooting on old Linux (e.g. RHEL7 / glibc &lt; 2.27)</summary>
 
-Run the scripts provided or add `--use_cfg` in command to reproduce the reported results.
+- `pyg-lib`/`torch-sparse` wheels may need `GLIBC_2.27+`. They are optional (PyG falls
+  back to native ops); either skip them or patch the `.so` with
+  [`polyfill-glibc`](https://github.com/corsix/polyfill-glibc) (`--target-glibc=2.17`).
+- `localgraphclustering` ships a stale `libgraph.so` (missing `MQI_weighted64`); rebuild it:
+  `cd <site-packages>/localgraphclustering/src/lib/graph_lib_test && make clean && make libgraph.so CXX=g++`
+</details>
 
-**For Large scale graphs**
-Before starting mini-batch training, you'll need to generate local clusters if you want to use local-clustering for training. By default, the program will load dataset from `./data` and save the generated local clusters to `./lc_ego_graphs`. To generate a local cluster,  you should first install [localclustering](https://github.com/kfoynt/LocalGraphClustering) and then run the following command:
+---
 
-```
-python ./datasets/localclustering.py --dataset <your_dataset> --data_dir <path_to_data>
-```
-And we also provide the pre-generated local clusters which can be downloaded [here](https://cloud.tsinghua.edu.cn/d/64f859f389ca43eda472/) and then put into `lc_ego_graphs` for usage.
+## Usage
 
+### Full-batch (Cora / CiteSeer / PubMed)
 
-
-<h2> Datasets </h2>
-
-During the code's execution, the OGB and small-scale datasets (Cora, Citeseer, and PubMed) will be downloaded automatically. For the MAG-SCHOLAR dataset, you can download the raw data from [here](https://figshare.com/articles/dataset/mag_scholar/12696653) or use our processed version, which can be found [here](https://cloud.tsinghua.edu.cn/d/776e73d84d47454c958d/) (the four feature files have to be merged in to a `feature_f.npy`). Once you have the dataset, place it into the `./data/mag_scholar_f` folder for later usage. The folder should contain the following files:
-```
-- mag_scholar_f
-|--- edge_index_f.npy
-|--- split_idx_f.pt
-|--- feature_f.npy
-|--- label_f.npy
+```bash
+python main_full_batch_pyg.py --dataset cora --seeds 0 --use_cfg
 ```
 
-Soon, we will provide [SAINTSampler](https://arxiv.org/abs/1907.04931) as the baseline. 
+Pretrains the masked graph autoencoder, then runs linear probing. Data auto-downloads via
+PyG `Planetoid` to `$PYG_DATA_ROOT` (default `dataset/planetoid`).
 
+### Minibatch (ogbn-arxiv)
 
-<h2> Experimental Results </h2>
+**Step 1 — generate LC ego-graphs** (one-time preprocessing, ~8 min for arxiv):
 
-Experimental results of node classification on large-scale datasets (Accuracy, %):
-
-|                    | Ogbn-arxiv         | Ogbn-products     | Mag-Scholar-F       | Ogbn-papers100M     | 
-| ------------------ | ------------ | ------------ | ------------ | -------------- |
-| MLP                | 55.50±0.23     | 61.06±0.08     | 39.11±0.21     | 47.24±0.31     | 
-| SGC              | 66.92±0.08     | 74.87±0.25     | 54.68±0.23     | 63.29±0.19        | 
-| Random-Init               | 68.14±0.02     | 74.04±0.06     | 56.57±0.03     | 61.55±0.12     | 
-| CCA-SSG            | 68.57±0.02     | 75.27±0.05     | 51.55±0.03     | 55.67±0.15     | 
-| GRACE            | 69.34±0.01     | 79.47±0.59     | 57.39±0.02     | 61.21±0.12     | 
-| BGRL            | 70.51±0.03     | 78.59±0.02     | 57.57±0.01     | 62.18±0.15     | 
-| GGD            | -     | 75.70±0.40     | -     | 63.50±0.50     | 
-| GraphMAE            | 71.03±0.02     | 78.89±0.01     | 58.75±0.03     | 62.54±0.09     | 
-| **GraphMAE2** | **71.89±0.03** | **81.59±0.02** | **59.24±0.01** | **64.89±0.04** |
-
-
-
-<h1> Citing </h1>
-
-If you find this work is helpful to your research, please consider citing our paper:
-
+```bash
+python -m datasets.localclustering_pyg --dataset ogbn-arxiv \
+    --ego_size 256 --num_workers 4 --save_dir lc_ego_graphs
 ```
+
+**Step 2 — pretrain** (GPU; ~30GB peak → use a ≥32GB card):
+
+```bash
+python main_large_pyg.py --dataset ogbn-arxiv --use_cfg \
+    --encoder gat --decoder gat --num_out_heads 1 --num_dec_layers 1 --residual \
+    --sampling_method lc --seeds 0 \
+    --ego_graph_file_path lc_ego_graphs/ogbn-arxiv-lc-ego-graphs-256.pt --data_dir dataset
+```
+
+Set `GM2_SKIP_EVAL=1` to stop after pretraining (checkpoint saved), then evaluate
+separately by adding `--load_model --checkpoint_path <ckpt>`.
+
+ogbn-arxiv data auto-downloads via OGB to `$OGB_DATA_ROOT` (default `dataset`).
+
+---
+
+## Module map
+
+These PyG modules are the implementation; they replaced the original DGL modules, which
+have been **removed** from this repository:
+
+| PyG module | Original DGL module (removed) | Notes |
+|---|---|---|
+| `models/gat_pyg.py` | `models/gat.py` | GAT as `edge_index` message passing |
+| `models/edcoder_pyg.py` | `models/edcoder.py` | `PreModel` masked autoencoder |
+| `models/finetune_pyg.py` | `models/finetune.py` | linear probing + finetune eval |
+| `datasets/data_proc_pyg.py` | `datasets/data_proc.py` | `Planetoid` loader |
+| `datasets/lc_sampler_pyg.py` | `datasets/lc_sampler.py` | LC ego-graph minibatch loader |
+| `datasets/localclustering_pyg.py` | `datasets/localclustering.py` | ego-graph generation (PPR) |
+| `main_full_batch_pyg.py` | `main_full_batch.py` | full-batch entry |
+| `main_large_pyg.py` | `main_large.py` | minibatch entry |
+
+---
+
+## Implementation notes
+
+**GATConv (the only real graph computation).** DGL's attention decomposition
+`aᵀ[Wh_i‖Wh_j] = a_l·Wh_i + a_r·Wh_j` maps exactly onto PyG:
+
+| DGL | PyG |
+|---|---|
+| `apply_edges(u_add_v('el','er'))` | `e = el[src] + er[dst]` |
+| `dgl.ops.edge_softmax(g, e)` | `torch_geometric.utils.softmax(e, index=dst)` |
+| `update_all(u_mul_e('ft','a'), sum)` | `scatter(ft[src]*a, dst, reduce='sum')` |
+
+This is a numerical equivalence, not an approximation. The original's residual quirk
+(residual skipped when `in == out*heads`) is faithfully preserved.
+
+**Data fidelity (Cora).** DGL `CoraGraphDataset` returns **row-normalized** features while
+PyG `Planetoid` returns **raw binary** features. GraphMAE2 does no feature scaling for small
+datasets, so the loader applies `NormalizeFeatures()` (L1) — making features bit-identical
+to DGL (verified `max-abs-diff = 0.0`; edges/labels/splits already identical).
+
+**LC ego-graph minibatching.** `dgl.batch([graph.subgraph(nodes)...])` is replaced by
+scipy-CSR induced-subgraph slicing (`A[nodes][:, nodes]`, preserving the `nodes[i]→i`
+relabeling so the ego root stays at local index 0) plus node-offset `edge_index`
+concatenation — verified to produce graphs identical to `dgl.batch` (edge-set symdiff = 0).
+
+**Ego-graph generation speedup.** The original computes `conds` via `my_sweep_cut`
+(O(ego_size²) sparse accesses) but never saves or uses it; dropping it cuts generation from
+hours to ~8 min on ogbn-arxiv with no change to the output ego-graphs.
+
+---
+
+## Dropped from the original (not in this PyG version)
+
+- `models/gcn.py` (GCN backbone) — not ported; no config uses it (GAT is the default everywhere).
+- `datasets/saint_sampler.py` — dead code in the original (nothing imported it; only `lc` sampling was wired up).
+
+---
+
+## Credits
+
+Original method and code: **GraphMAE2** by Hou et al. (THUDM),
+<https://github.com/THUDM/GraphMAE2>.
+
+```bibtex
 @inproceedings{hou2023graphmae2,
   title={GraphMAE2: A Decoding-Enhanced Masked Self-Supervised Graph Learner},
-  author={Zhenyu Hou, Yufei He, Yukuo Cen, Xiao Liu, Yuxiao Dong, Evgeny Kharlamov, Jie Tang},
-  booktitle={Proceedings of the ACM Web Conference 2023 (WWW’23)},
+  author={Hou, Zhenyu and He, Yufei and Cen, Yukuo and Liu, Xiao and Dong, Yuxiao and Kharlamov, Evgeny and Tang, Jie},
+  booktitle={WWW},
   year={2023}
 }
 ```

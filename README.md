@@ -32,6 +32,37 @@ move on to [the arxiv (minibatch) path](#usage).
 
 ---
 
+## Will my graph work?
+
+GraphMAE2 is a *masked feature autoencoder* — it learns by hiding some node features and
+reconstructing them. That single fact decides what your graph needs to look like.
+
+**You need node features.** This isn't optional — the features *are* the training signal, so
+they're what the model reconstructs. A structure-only graph (edges but no node vectors) has
+nothing to learn from. If that's all you have, synthesize features first (one-hot, degree
+stats, node2vec, …) and feed those in.
+
+**Everything else about the edges is read as a plain connection** — just *who links to whom*:
+
+| Your graph has… | What this port does with it |
+|---|---|
+| **Node features** | **Required** — this is the reconstruction target |
+| **Edge weights** | Ignored — adjacency is built as 0/1; the GAT learns its own attention weights instead |
+| **Edge features / multiple relation types** | Not supported — reach for RGAT / HGT if you have a knowledge graph |
+| **Direction** | Symmetrized to undirected, plus one self-loop per node, by the loaders |
+
+One nuance on direction: the GAT layer itself does *directed* message passing (`src → dst`,
+softmax over each node's in-edges), so it can technically run on a directed `edge_index`. But
+every built-in loader symmetrizes the graph first (`to_undirected` / `to_bidirected`), so the
+default behavior is undirected. If you genuinely want directed propagation, drop the
+symmetrization in the loader and pass your own `edge_index` — the layer won't complain.
+
+The short version: this is for **homogeneous, attributed graphs** — one node type, one edge
+type, real node-feature vectors. That's exactly the Planetoid / OGB node-classification
+setting GraphMAE2 was built for, and what this port reproduces.
+
+---
+
 ## Can I trust it?
 
 Here's the honest version.

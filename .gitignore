@@ -130,3 +130,7 @@ dmypy.json
 
 # graphify knowledge-graph build artifacts
 graphify-out/
+
+# large data / model artifacts (regenerated locally)
+lc_ego_graphs/
+checkpoints/
